@@ -41,6 +41,8 @@ struct CliConfig {
     DataloaderIOConfig   io_config;
     int                  batch_size;
     bool                 cyclic;
+    double               out_offset;
+    double               out_scaling;
 };
 
 const CliConfig default_cli_config = {
@@ -71,7 +73,9 @@ const CliConfig default_cli_config = {
   .hll_config = {.initial_hll = nullptr, .initial_hll_size = 0, .initial_total = 0},
   .io_config  = {.balance_window_mb = 400, .shuffle_buffer_entries = 0},
   .batch_size = 131072,
-  .cyclic     = true};
+  .cyclic     = true,
+  .out_offset = 289.1258344152218,
+  .out_scaling = 379.98724077106635};
 
 // Robustly get the directory containing the current executable (Linux specific)
 fs::path get_executable_dir() {
@@ -204,7 +208,9 @@ CliConfig build_config_from_map(const std::map<std::string, std::string>& m) {
                                                      ? std::stoi(m.at("io.shuffle_buffer_entries"))
                                                      : 0},
             .batch_size = std::stoi(m.at("batch_size")),
-            .cyclic     = parse_bool(m.at("cyclic"))};
+            .cyclic     = parse_bool(m.at("cyclic")),
+             .out_offset = opt_double("out_offset", 289.1258344152218),
+             .out_scaling = opt_double("out_scaling", 379.98724077106635)};
 }
 
 #ifdef NNUE_LOADER_STATISTICS
@@ -240,10 +246,15 @@ struct DistributionReport {
     uint64_t                eval_abs_le100_count      = 0;
     uint64_t                eval_abs_le400_count      = 0;
     uint64_t                eval_abs_ge1000_count     = 0;
+    uint64_t                pf_counts[100] = {0};
+    double                  pf_offset;
+    double                  pf_scaling;
 
-    DistributionReport(size_t max_plies) :
+    DistributionReport(size_t max_plies, double out_offset, double out_scaling) :
         ply_counts(max_plies + 2),
-        max_plies_plus_one(max_plies + 1) { }
+        max_plies_plus_one(max_plies + 1),
+        pf_offset(out_offset),
+        pf_scaling(out_scaling) { }
 
     void add_batch(const SparseBatch* batch, int b_size) {
         if (!batch)
@@ -285,6 +296,13 @@ struct DistributionReport {
                 eval_abs_le400_count++;
             if (asc >= 1000)
                 eval_abs_ge1000_count++;
+
+            const double s  = (sc - pf_offset) / pf_scaling;
+            const double sm = (-sc - pf_offset) / pf_scaling;
+            auto sigmoid = [](double x) { return 1.0 / (1.0 + std::exp(-x)); };
+            const double pf = 0.5 * (1.0 + sigmoid(s) - sigmoid(sm));
+            const int bucket = std::clamp(static_cast<int>(pf * 100), 0, 99);
+            pf_counts[bucket]++;
 
             total_count++;
         }
@@ -414,6 +432,27 @@ struct DistributionReport {
         std::cout << "--------------------------------------------------" << std::endl;
     }
 
+    void print_pf_histogram() const {
+        std::cout << "\n=== PF Distribution (out_offset=" << pf_offset
+                  << ", out_scaling=" << pf_scaling << ") ===" << std::endl;
+        std::cout << std::setw(8) << "from" << std::setw(8) << "to" << " | " << std::setw(12)
+                  << "Count" << " | Share" << std::endl;
+        std::cout << "--------------------------------------------------" << std::endl;
+        for (int b = 0; b < 100; ++b)
+        {
+            if (pf_counts[b] == 0)
+                continue;
+            const double lo   = b / 100.0;
+            const double hi   = (b + 1) / 100.0;
+            const double share = static_cast<double>(pf_counts[b]) / total_count;
+            const int bar_width = static_cast<int>(share * 60);
+            std::cout << std::fixed << std::setprecision(2) << std::setw(8) << lo << std::setw(8)
+                      << hi << " | " << std::setw(12) << pf_counts[b] << " | " << std::setw(6)
+                      << (share * 100.0) << "% " << std::string(bar_width, '#') << std::endl;
+        }
+        std::cout << "--------------------------------------------------" << std::endl;
+    }
+
     void print() const {
         if (total_count == 0)
         {
@@ -424,6 +463,7 @@ struct DistributionReport {
         print_histogram("Ply Distribution", ply_counts.data(), max_plies_plus_one + 1, true);
         print_eval_summary();
         print_eval_histogram();
+        print_pf_histogram();
         std::cout << "Total entries tracked: " << total_count << std::endl;
     }
 };
@@ -447,7 +487,7 @@ void run_report(int          concurrency,
       "Full_Threats+PP_3Wide+K32H3", "piececount:queen:pawnhalf:manyoffi", concurrency, file_count,
       files, batch_size, cyclic, skip_config, ddp_config, hll_config, cli_config.io_config));
 
-    DistributionReport report(max_plies);
+    DistributionReport report(max_plies, cli_config.out_offset, cli_config.out_scaling);
 
     std::cout << "Sampling dataloader stream..." << std::endl;
 
