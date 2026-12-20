@@ -224,6 +224,7 @@ struct DistributionReport {
     uint64_t              total_count   = 0;
     std::vector<uint64_t> ply_counts;
     size_t                max_plies_plus_one;
+    size_t                ply_bucket_width;
 
     // Eval (score) distribution in the units stored in the binpack
     // (`TrainingDataEntry::score`, as consumed by the dataloader's skip
@@ -251,8 +252,9 @@ struct DistributionReport {
     double                  pf_scaling;
 
     DistributionReport(size_t max_plies, double out_offset, double out_scaling) :
-        ply_counts(max_plies + 2),
-        max_plies_plus_one(max_plies + 1),
+        ply_counts(max_plies / std::max<size_t>(1, (max_plies + 99) / 100) + 1),
+        max_plies_plus_one(ply_counts.size() - 1),
+        ply_bucket_width(std::max<size_t>(1, (max_plies + 99) / 100)),
         pf_offset(out_offset),
         pf_scaling(out_scaling) { }
 
@@ -273,7 +275,7 @@ struct DistributionReport {
 
             if (ply >= 0)
             {
-                int ply_index = (ply > max_plies_plus_one) ? max_plies_plus_one : ply;
+                int ply_index = static_cast<int>(std::min(ply / ply_bucket_width, max_plies_plus_one));
                 ply_counts[ply_index]++;
             }
 
@@ -331,8 +333,19 @@ struct DistributionReport {
             double share     = (total_count > 0) ? (double) counts[i] / total_count : 0;
             int    bar_width = histogram_bar_width(counts[i], max_count);
 
-            std::string label =
-              (is_ply && i == size - 1) ? ">=" + std::to_string(i) : std::to_string(i);
+            std::string label;
+            if (is_ply)
+            {
+                const size_t lo = static_cast<size_t>(i) * ply_bucket_width;
+                const size_t hi = lo + ply_bucket_width - 1;
+                label = (i == size - 1)   ? ">=" + std::to_string(lo)
+                        : (lo == hi)        ? std::to_string(lo)
+                                            : std::to_string(lo) + "–" + std::to_string(hi);
+            }
+            else
+            {
+                label = std::to_string(i);
+            }
 
             std::cout << std::setw(5) << label << " | " << std::setw(12) << counts[i] << " | "
                       << std::fixed << std::setprecision(2) << std::setw(6) << (share * 100.0)
@@ -741,7 +754,7 @@ void run_bench(int          concurrency,
 int main(int argc, char** argv) {
     int         concurrency       = std::thread::hardware_concurrency();
     size_t      iteration_count   = 1000;
-    size_t      max_plies         = 100;
+    size_t      max_plies         = 200;
     int         do_cache_files    = 0;
     std::string cli_settings_path = "";
 
