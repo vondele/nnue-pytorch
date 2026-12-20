@@ -308,18 +308,28 @@ struct DistributionReport {
         }
     }
 
+    static constexpr int HISTOGRAM_WIDTH = 80;
+
+    static int histogram_bar_width(uint64_t count, uint64_t max_count) {
+        if (count == 0 || max_count == 0)
+            return 0;
+        const int width = static_cast<int>((HISTOGRAM_WIDTH * count + max_count / 2) / max_count);
+        return std::max(1, width);
+    }
+
     void
     print_histogram(const std::string& title, const uint64_t* counts, int size, bool is_ply) const {
         std::cout << "\n=== " << title << " ===" << std::endl;
         std::cout << std::setw(5) << (is_ply ? "Ply" : "PC") << " | " << std::setw(12) << "Count"
                   << " | Share" << std::endl;
         std::cout << "--------------------------------------------------" << std::endl;
+        const uint64_t max_count = *std::max_element(counts, counts + size);
         for (int i = 0; i < size; ++i)
         {
             if (counts[i] == 0)
                 continue;
             double share     = (total_count > 0) ? (double) counts[i] / total_count : 0;
-            int    bar_width = static_cast<int>(share * 60);
+            int    bar_width = histogram_bar_width(counts[i], max_count);
 
             std::string label =
               (is_ply && i == size - 1) ? ">=" + std::to_string(i) : std::to_string(i);
@@ -390,13 +400,14 @@ struct DistributionReport {
         std::cout << std::setw(8) << "from" << std::setw(8) << "to" << " | " << std::setw(12)
                   << "Count" << " | Share" << std::endl;
         std::cout << "--------------------------------------------------" << std::endl;
+        const uint64_t max_count_coarse = *std::max_element(eval_coarse_counts, eval_coarse_counts + EVAL_COARSE_BUCKETS);
         for (int b = 0; b < EVAL_COARSE_BUCKETS; ++b)
         {
             if (eval_coarse_counts[b] == 0)
                 continue;
             int    lo    = -EVAL_COARSE_RANGE + b * EVAL_COARSE_BUCKET;
             double share = (total_count > 0) ? (double) eval_coarse_counts[b] / (double) total_count : 0;
-            int    bar_width = static_cast<int>(share * 60);
+            int    bar_width = histogram_bar_width(eval_coarse_counts[b], max_count_coarse);
             std::cout << std::setw(8) << (b == 0 ? std::string("<=") + std::to_string(lo)
                                                  : std::to_string(lo))
                       << std::setw(8) << (b == EVAL_COARSE_BUCKETS - 1
@@ -413,13 +424,14 @@ struct DistributionReport {
         std::cout << std::setw(8) << "from" << std::setw(8) << "to" << " | " << std::setw(12)
                   << "Count" << " | Share" << std::endl;
         std::cout << "--------------------------------------------------" << std::endl;
+        const uint64_t max_count_fine = *std::max_element(eval_fine_counts, eval_fine_counts + EVAL_FINE_BUCKETS);
         for (int b = 0; b < EVAL_FINE_BUCKETS; ++b)
         {
             if (eval_fine_counts[b] == 0)
                 continue;
             int    lo    = -EVAL_FINE_RANGE + b * EVAL_FINE_BUCKET;
             double share = (total_count > 0) ? (double) eval_fine_counts[b] / (double) total_count : 0;
-            int    bar_width = static_cast<int>(share * 60);
+            int    bar_width = histogram_bar_width(eval_fine_counts[b], max_count_fine);
             std::cout << std::setw(8) << (b == 0 ? std::string("<=") + std::to_string(lo)
                                                  : std::to_string(lo))
                       << std::setw(8) << (b == EVAL_FINE_BUCKETS - 1
@@ -438,6 +450,7 @@ struct DistributionReport {
         std::cout << std::setw(8) << "from" << std::setw(8) << "to" << " | " << std::setw(12)
                   << "Count" << " | Share" << std::endl;
         std::cout << "--------------------------------------------------" << std::endl;
+        const uint64_t max_count_pf = *std::max_element(pf_counts, pf_counts + 100);
         for (int b = 0; b < 100; ++b)
         {
             if (pf_counts[b] == 0)
@@ -445,7 +458,7 @@ struct DistributionReport {
             const double lo   = b / 100.0;
             const double hi   = (b + 1) / 100.0;
             const double share = static_cast<double>(pf_counts[b]) / total_count;
-            const int bar_width = static_cast<int>(share * 60);
+            const int bar_width = histogram_bar_width(pf_counts[b], max_count_pf);
             std::cout << std::fixed << std::setprecision(2) << std::setw(8) << lo << std::setw(8)
                       << hi << " | " << std::setw(12) << pf_counts[b] << " | " << std::setw(6)
                       << (share * 100.0) << "% " << std::string(bar_width, '#') << std::endl;
